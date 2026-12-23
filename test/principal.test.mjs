@@ -140,3 +140,13 @@ test('background capability must be explicitly configured; public key symlink re
   const gate2 = createAuthGate({ dshHome: home2, now: () => 1766500030 });
   assert.throws(() => gate2.authenticate({ principal: vec.vectors[0].token, agent: { id: 'session-1' } }), code('E_FORBIDDEN'));
 });
+
+test('security files require exact 0600: 0400, 0700, 0644 are rejected', () => {
+  for (const mode of [0o400, 0o700, 0o644]) {
+    const home = authHome(); const af = path.join(home, 'mind', 'security', 'authority.json');
+    fs.chmodSync(af, mode);
+    const gate = createAuthGate({ dshHome: home, now: () => 1766500030 });
+    const claims = gate.authenticate({ principal: vec.vectors[0].token, agent: { id: 'session-1' } });
+    assert.throws(() => gate.authorize(claims, { operation: 'memory.read', sea: 'xiyue' }), code('E_FORBIDDEN'), 'mode ' + mode.toString(8));
+  }
+});

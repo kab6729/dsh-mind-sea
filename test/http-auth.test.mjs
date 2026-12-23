@@ -29,14 +29,23 @@ test('HTTP routes fail closed without Principal; valid entry-level token passes;
   fs.writeFileSync(path.join(dir, 'principal-keys.json'), JSON.stringify({ version: 1, keys: { 'host-key-1': vec.publicKey.rawHex } }), { mode: 0o600 });
   fs.writeFileSync(path.join(dir, 'authority.json'), JSON.stringify({
     version: 1,
-    characters: { xiyue: { entries: { 'android-pet': { seas: ['xiyue', 'global'], actors: { '主人': ['memory.admin'] } } } } },
+    characters: { xiyue: { entries: { 'android-pet': { seas: ['xiyue', 'global'], actors: {
+      '主人': ['memory.admin'],
+      'owner': ['memory.admin', 'memory.core.write', 'memory.write', 'memory.consolidate'],
+      'guest': ['memory.write'],
+      'reader': ['memory.read'],
+    } } } } },
   }), { mode: 0o600 });
   const old = process.env.DSH_HOME; process.env.DSH_HOME = home;
+  fs.mkdirSync(path.join(home, 'roles'), { recursive: true });
+  fs.writeFileSync(path.join(home, 'roles', '小鲸鱼.md'), '# 角色卡\n\n测试角色卡\n');
+  fs.mkdirSync(path.join(home, 'profiles', 'web'), { recursive: true });
+  fs.writeFileSync(path.join(home, 'profiles', 'web', 'cordis.patch.yml'), '- id: dsh-qq-bot\n    reply:\n      stylePrompt: |-\n        old\n');
   try {
     const { apply } = await import('../lib/index.js');
-    const routes = new Map();
+    const routes = new Map(); const tools = new Map();
     const ctx = {
-      tools: { register() {} }, systemPrompt: { section() {} }, on() {}, effect() { return () => {}; },
+      tools: { register(def) { tools.set(def.name, def); } }, systemPrompt: { section() {} }, on() {}, effect() { return () => {}; },
       inject: (_deps, cb) => cb({
         effect: (fn) => { fn(); return () => {}; },
         webServer: { register: (route) => routes.set(route.path, route) },
@@ -62,6 +71,45 @@ test('HTTP routes fail closed without Principal; valid entry-level token passes;
     const denied = await call(routes.get('/dsh-mind-sea/state'), { url: '/dsh-mind-sea/state?sea=xiyue', headers: { 'x-dsh-principal': sessionToken } });
     assert.equal(denied.status, 403);
     assert.equal(denied.body.ok, false);
+
+    const guest = signClaims({ ...base, actorId: 'guest', jti: 'http-guest-' + now + '-' + Math.random() });
+    const core = await call(routes.get('/dsh-mind-sea/node'), { method: 'POST', url: '/dsh-mind-sea/node', body: JSON.stringify({ op: 'add', text: 'forged core', level: 'core', sea: 'xiyue' }), headers: { 'x-dsh-principal': guest } });
+    assert.equal(core.status, 403);
+    const guestOwnerSource = signClaims({ ...base, actorId: 'guest', jti: 'http-guest-src-' + now + '-' + Math.random() });
+    const forged = await call(routes.get('/dsh-mind-sea/node'), { method: 'POST', url: '/dsh-mind-sea/node', body: JSON.stringify({ op: 'add', text: 'forged owner', source: 'owner', sea: 'xiyue' }), headers: { 'x-dsh-principal': guestOwnerSource } });
+    assert.equal(forged.status, 403);
+    const owner = signClaims({ ...base, actorId: 'owner', jti: 'http-owner-' + now + '-' + Math.random() });
+    const okCore = await call(routes.get('/dsh-mind-sea/node'), { method: 'POST', url: '/dsh-mind-sea/node', body: JSON.stringify({ op: 'add', text: 'owner core', level: 'core', source: 'owner', sea: 'xiyue' }), headers: { 'x-dsh-principal': owner } });
+    assert.equal(okCore.status, 200, JSON.stringify(okCore.body)); assert.equal(okCore.body.node.level, 'core');
+
+    const mem = tools.get('mind_remember'); assert.ok(mem);
+    const toolCore = signClaims({ ...base, actorId: 'guest', jti: 'tool-guest-core-' + now + '-' + Math.random() });
+    await assert.rejects(() => mem.execute({ text: 'tool core', level: 'core' }, { principal: toolCore, agent: { id: 'sess-tool' } }), e => e.code === 'E_FORBIDDEN');
+    const toolSrc = signClaims({ ...base, actorId: 'guest', jti: 'tool-guest-src-' + now + '-' + Math.random() });
+    await assert.rejects(() => mem.execute({ text: 'tool owner', source: 'owner' }, { principal: toolSrc, agent: { id: 'sess-tool' } }), e => e.code === 'E_FORBIDDEN');
+
+    // Every HTTP route: legal permission must pass auth (not 401/403); over-privileged request must get 403.
+    const routeSpecs = [
+      { p: '/state', method: 'GET', allowedActor: 'owner', url: '/dsh-mind-sea/state?sea=xiyue' },
+      { p: '/config', method: 'POST', allowedActor: 'owner', body: '{}' },
+      { p: '/node', method: 'POST', allowedActor: 'guest', body: JSON.stringify({ op: 'add', text: 'route node', level: 'normal', sea: 'xiyue' }), badActor: 'reader' },
+      { p: '/sessions', method: 'GET', allowedActor: 'owner' },
+      { p: '/seas', method: 'GET', allowedActor: 'owner' },
+      { p: '/profiles', method: 'GET', allowedActor: 'owner' },
+      { p: '/bindings', method: 'GET', allowedActor: 'owner' },
+      { p: '/roles', method: 'GET', allowedActor: 'owner' },
+      { p: '/apply', method: 'POST', allowedActor: 'owner', body: JSON.stringify({ profile: 'web' }) },
+      { p: '/consolidate', method: 'GET', allowedActor: 'owner', url: '/dsh-mind-sea/consolidate?sea=xiyue' },
+    ];
+    for (const spec of routeSpecs) {
+      const route = routes.get('/dsh-mind-sea' + spec.p);
+      const makeToken = (actor) => signClaims({ ...base, actorId: actor, jti: 'route-' + spec.p + '-' + actor + '-' + Math.random() });
+      const legal = await call(route, { method: spec.method, url: spec.url || ('/dsh-mind-sea' + spec.p), body: spec.body || '', headers: { 'x-dsh-principal': makeToken(spec.allowedActor) } });
+      assert.equal(legal.status, 200, spec.p + ' legal token should succeed: ' + JSON.stringify(legal.body));
+      const badActor = spec.badActor || 'reader';
+      const bad = await call(route, { method: spec.method, url: spec.url || ('/dsh-mind-sea' + spec.p), body: spec.body || '', headers: { 'x-dsh-principal': makeToken(badActor) } });
+      assert.equal(bad.status, 403, spec.p + ' over-privileged request should be forbidden');
+    }
   } finally {
     if (old === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = old;
   }

@@ -15,7 +15,9 @@
 5. HTTP `/dsh-mind-sea/*` 接口也纳入 Principal 门禁：宿主必须在请求中注入 `x-dsh-principal` header；HTTP 无可信会话身份，只接受无 `sessionId` 的入口级 Principal；缺失/会话绑定/权限不足返回 401/403。
 6. 后台巩固不是绕过权限的写入：`authority.json` 必须显式配置 `background` 内部 capability（`characterId/entryId/actorId`）并授予 `memory.consolidate` 与对应海域；未配置时后台任务拒绝执行。
 7. Principal 默认最大 TTL 为 300 秒，宿主可通过 `maxTtlSec` 配置但不能无限期；`sessionId` 存在时必须等于实际 `exec.agent.id`，缺失时为入口级 Principal。
-8. Android 事件队列后续在宿主侧签发同一 Principal 或等价 capability，Node/Android 共用测试向量。
+8. 普通 `memory.write` 不自动拥有 core 写入：HTTP `/node` 和 `mind_remember` 的 `level="core"` 需要独立 `memory.core.write`；来源由 Principal 主体推导，调用方伪造 `source` 直接拒绝；`/node` 默认等级改为 normal。
+9. Nonce 锁使用预写 owner 文件 + 硬链接原子创建 + 锁目录 rename 释放/回收（reclaim gate），避免 token 检查与 unlink 的 TOCTOU；锁文件与 nonce 数据文件也走严格 0600/O_NOFOLLOW/owner/fstat/fd 路径校验；目录 fsync 失败 fail-closed。
+10. Android 事件队列后续在宿主侧签发同一 Principal 或等价 capability，Node/Android 共用测试向量。
 
 ## 当前未完成
 

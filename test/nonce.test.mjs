@@ -30,12 +30,12 @@ test('NonceStore multi-process: same jti serialized, different jti allowed', asy
 test('NonceStore recovers a dead-process lock, never steals a live lock', () => {
   const file = tmpFile(); const now = 1766500000;
   const lock = file + '.lock';
-  fs.writeFileSync(lock, JSON.stringify({ pid: 999999, host: os.hostname(), token: 'dead', procStart: null, createdAt: Date.now() }));
+  fs.writeFileSync(lock, JSON.stringify({ pid: 999999, host: os.hostname(), token: 'dead', procStart: null, createdAt: Date.now() }), { mode: 0o600 });
   new NonceStore(file).consume(claims('jti-dead', now), now);
   assert.equal(fs.existsSync(lock), false);
 
   const file2 = tmpFile(); const lock2 = file2 + '.lock';
-  fs.writeFileSync(lock2, JSON.stringify({ pid: process.pid, host: os.hostname(), token: 'other-live', procStart: null, createdAt: Date.now() }));
+  fs.writeFileSync(lock2, JSON.stringify({ pid: process.pid, host: os.hostname(), token: 'other-live', procStart: null, createdAt: Date.now() }), { mode: 0o600 });
   assert.throws(() => new NonceStore(file2, { lockTimeoutMs: 150 }).consume(claims('jti-live', now), now), e => e.code === 'E_LOCK_TIMEOUT');
   assert.equal(JSON.parse(fs.readFileSync(lock2, 'utf8')).token, 'other-live'); // not stolen
 });
@@ -46,4 +46,36 @@ test('NonceStore directory fsync failure is fail-closed', () => {
   fs.fsyncSync = function (fd) { if (fs.fstatSync(fd).isDirectory()) { const e = new Error('EIO dir fsync'); e.code = 'EIO'; throw e; } return orig.call(fs, fd); };
   try { assert.throws(() => store.consume(claims('jti-fsync', now), now), e => e.code === 'E_STORAGE'); }
   finally { fs.fsyncSync = orig; }
+});
+
+
+test('NonceStore stale lock reclaim under concurrent contenders and orphan owner file', async () => {
+  const file = tmpFile(); const now = 1766500000;
+  const lock = file + '.lock';
+  fs.writeFileSync(lock, JSON.stringify({ pid: 999999, host: os.hostname(), token: 'dead', procStart: null, createdAt: Date.now() }), { mode: 0o600 });
+  // orphan owner file from a crash before link must not block acquisition
+  fs.writeFileSync(file + '.lock.owner.999999.orphan', '{}', { mode: 0o600 });
+  const outs = await Promise.all(['a', 'b', 'c', 'd'].map(id => runWorker(file, 'jti-stale', now)));
+  assert.equal(outs.filter(x => x === 'ok').length, 1);
+  assert.equal(outs.filter(x => x === 'err:E_REPLAY').length, 3);
+});
+
+test('NonceStore rejects symlink lock and non-owner-only nonce file', () => {
+  const file = tmpFile(); const now = 1766500000;
+  const target = tmpFile(); fs.writeFileSync(target, JSON.stringify({ pid: 999999, host: os.hostname(), token: 'x', procStart: null, createdAt: now }), { mode: 0o600 });
+  fs.symlinkSync(target, file + '.lock');
+  assert.throws(() => new NonceStore(file).consume(claims('jti-link', now), now), e => ['E_FORBIDDEN', 'E_UNAUTHORIZED'].includes(e.code));
+  fs.unlinkSync(file + '.lock');
+
+  const file2 = tmpFile(); fs.writeFileSync(file2, JSON.stringify({ version: 1, entries: {} }));
+  fs.chmodSync(file2, 0o644);
+  assert.throws(() => new NonceStore(file2).consume(claims('jti-mode', now), now), e => e.code === 'E_FORBIDDEN');
+});
+
+test('NonceStore nonce data symlink is rejected fail-closed', () => {
+  const file = tmpFile(); const now = 1766500000;
+  new NonceStore(file).consume(claims('jti-seed', now), now);
+  const target = tmpFile(); fs.renameSync(file, target);
+  fs.symlinkSync(target, file);
+  assert.throws(() => new NonceStore(file).consume(claims('jti-after-link', now), now), e => ['E_FORBIDDEN', 'E_UNAUTHORIZED'].includes(e.code));
 });
