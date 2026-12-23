@@ -150,3 +150,27 @@ test('security files require exact 0600: 0400, 0700, 0644 are rejected', () => {
     assert.throws(() => gate.authorize(claims, { operation: 'memory.read', sea: 'xiyue' }), code('E_FORBIDDEN'), 'mode ' + mode.toString(8));
   }
 });
+
+test('owner source requires explicit memory.source.owner permission, not actorId string', () => {
+  const home = authHome(); const now = 1766500030;
+  const gate = createAuthGate({ dshHome: home, now: () => now });
+  const claims = { characterId: 'xiyue', entryId: 'dsh-main', actorId: 'owner' };
+  // authHome owner has memory.write but not memory.source.owner
+  assert.equal(gate.sourceFor(claims, 'xiyue'), 'self');
+  const af = path.join(home, 'mind', 'security', 'authority.json');
+  const a = JSON.parse(fs.readFileSync(af, 'utf8'));
+  a.characters.xiyue.entries['dsh-main'].actors.owner.push('memory.source.owner');
+  fs.writeFileSync(af, JSON.stringify(a), { mode: 0o600 });
+  // fresh gate loads authority per call
+  assert.equal(createAuthGate({ dshHome: home, now: () => now }).sourceFor(claims, 'xiyue'), 'owner');
+});
+
+test('security files reject setuid, setgid and sticky mode bits', () => {
+  for (const mode of [0o4600, 0o2600, 0o1600]) {
+    const home = authHome(); const af = path.join(home, 'mind', 'security', 'authority.json');
+    fs.chmodSync(af, mode);
+    const gate = createAuthGate({ dshHome: home, now: () => 1766500030 });
+    const claims = gate.authenticate({ principal: vec.vectors[0].token, agent: { id: 'session-1' } });
+    assert.throws(() => gate.authorize(claims, { operation: 'memory.read', sea: 'xiyue' }), code('E_FORBIDDEN'), 'mode ' + mode.toString(8));
+  }
+});

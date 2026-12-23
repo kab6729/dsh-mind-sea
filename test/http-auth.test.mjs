@@ -29,12 +29,15 @@ test('HTTP routes fail closed without Principal; valid entry-level token passes;
   fs.writeFileSync(path.join(dir, 'principal-keys.json'), JSON.stringify({ version: 1, keys: { 'host-key-1': vec.publicKey.rawHex } }), { mode: 0o600 });
   fs.writeFileSync(path.join(dir, 'authority.json'), JSON.stringify({
     version: 1,
-    characters: { xiyue: { entries: { 'android-pet': { seas: ['xiyue', 'global'], actors: {
-      '主人': ['memory.admin'],
-      'owner': ['memory.admin', 'memory.core.write', 'memory.write', 'memory.consolidate'],
-      'guest': ['memory.write'],
-      'reader': ['memory.read'],
-    } } } } },
+    characters: { xiyue: { entries: {
+      'android-pet': { seas: ['xiyue', 'global'], actors: {
+        '主人': ['memory.admin'],
+        'owner': ['memory.admin', 'memory.core.write', 'memory.write', 'memory.consolidate', 'memory.source.owner'],
+        'guest': ['memory.write'],
+        'reader': ['memory.read'],
+      } },
+      'android-pet-writer': { seas: ['xiyue', 'global'], actors: { owner: ['memory.write'] } },
+    } } },
   }), { mode: 0o600 });
   const old = process.env.DSH_HOME; process.env.DSH_HOME = home;
   fs.mkdirSync(path.join(home, 'roles'), { recursive: true });
@@ -87,6 +90,21 @@ test('HTTP routes fail closed without Principal; valid entry-level token passes;
     await assert.rejects(() => mem.execute({ text: 'tool core', level: 'core' }, { principal: toolCore, agent: { id: 'sess-tool' } }), e => e.code === 'E_FORBIDDEN');
     const toolSrc = signClaims({ ...base, actorId: 'guest', jti: 'tool-guest-src-' + now + '-' + Math.random() });
     await assert.rejects(() => mem.execute({ text: 'tool owner', source: 'owner' }, { principal: toolSrc, agent: { id: 'sess-tool' } }), e => e.code === 'E_FORBIDDEN');
+
+    // Actor named owner with only memory.write must NOT be able to claim owner source or write core.
+    const limitedBase = { ...base, entryId: 'android-pet-writer', actorId: 'owner' };
+    const limitedHttp = signClaims({ ...limitedBase, jti: 'limited-http-' + now + '-' + Math.random() });
+    const limitedSrc = await call(routes.get('/dsh-mind-sea/node'), { method: 'POST', url: '/dsh-mind-sea/node', body: JSON.stringify({ op: 'add', text: 'limited owner source', source: 'owner', sea: 'xiyue' }), headers: { 'x-dsh-principal': limitedHttp } });
+    assert.equal(limitedSrc.status, 403);
+    const limitedCore = signClaims({ ...limitedBase, jti: 'limited-core-' + now + '-' + Math.random() });
+    const limitedCoreRes = await call(routes.get('/dsh-mind-sea/node'), { method: 'POST', url: '/dsh-mind-sea/node', body: JSON.stringify({ op: 'add', text: 'limited core', level: 'core', sea: 'xiyue' }), headers: { 'x-dsh-principal': limitedCore } });
+    assert.equal(limitedCoreRes.status, 403);
+    const limitedTool = signClaims({ ...limitedBase, jti: 'limited-tool-' + now + '-' + Math.random() });
+    await assert.rejects(() => mem.execute({ text: 'limited tool owner', source: 'owner' }, { principal: limitedTool, agent: { id: 'sess-tool' } }), e => e.code === 'E_FORBIDDEN');
+    const limitedNormal = signClaims({ ...limitedBase, jti: 'limited-normal-' + now + '-' + Math.random() });
+    const limitedOk = await call(routes.get('/dsh-mind-sea/node'), { method: 'POST', url: '/dsh-mind-sea/node', body: JSON.stringify({ op: 'add', text: 'limited normal', sea: 'xiyue' }), headers: { 'x-dsh-principal': limitedNormal } });
+    assert.equal(limitedOk.status, 200);
+    assert.equal(limitedOk.body.node.source, 'self');
 
     // Every HTTP route: legal permission must pass auth (not 401/403); over-privileged request must get 403.
     const routeSpecs = [
