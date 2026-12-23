@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { verifyPrincipalToken, canonicalizePrincipal, NonceStore } from '../lib/principal.js';
+import crypto from 'node:crypto';
 import { createAuthGate } from '../lib/auth-gate.js';
 
 const vec = JSON.parse(fs.readFileSync(new URL('./fixtures/principal-v1-test-vectors.json', import.meta.url), 'utf8'));
@@ -50,7 +51,12 @@ function authHome() {
   fs.writeFileSync(path.join(dir, 'principal-keys.json'), JSON.stringify({ version: 1, keys }), { mode: 0o600 });
   fs.writeFileSync(path.join(dir, 'authority.json'), JSON.stringify({
     version: 1,
-    characters: { xiyue: { entries: { 'dsh-main': { seas: ['xiyue', 'global'], actors: { owner: ['memory.read', 'memory.write', 'memory.consolidate'] } } } } },
+    background: { characterId: 'xiyue', entryId: 'internal-background', actorId: 'scheduler' },
+    characters: { xiyue: { entries: {
+      'dsh-main': { seas: ['xiyue', 'global'], actors: { owner: ['memory.read', 'memory.write', 'memory.consolidate'] } },
+      'android-pet': { seas: ['xiyue', 'global'], actors: { '主人': ['memory.admin'] } },
+      'internal-background': { seas: ['global'], actors: { scheduler: ['memory.consolidate'] } },
+    } } },
   }), { mode: 0o600 });
   return home;
 }
@@ -58,9 +64,11 @@ function authHome() {
 test('production auth gate verifies exec.principal, nonce replay and entry/actor/sea permissions', () => {
   const home = authHome(); const now = 1766500030;
   const create = () => createAuthGate({ dshHome: home, now: () => now });
-  const gate = create(); const exec = { principal: vec.vectors[0].token };
+  const gate = create(); const exec = { principal: vec.vectors[0].token, agent: { id: 'session-1' } };
   const claims = gate.authorizeExec(exec, { operation: 'memory.read', sea: 'xiyue' });
   assert.equal(claims.entryId, 'dsh-main');
+  assert.equal(gate.authorizeBackground({ operation: 'memory.consolidate', sea: 'global' }), true);
+  assert.throws(() => gate.authorizeBackground({ operation: 'memory.write', sea: 'global' }), code('E_FORBIDDEN'));
   assert.throws(() => gate.authorize(claims, { operation: 'memory.read', sea: 'other' }), code('E_FORBIDDEN'));
   assert.throws(() => gate.authorize(claims, { operation: 'memory.admin', sea: 'xiyue' }), code('E_FORBIDDEN'));
   assert.throws(() => gate.authenticate(exec), code('E_REPLAY'));
@@ -71,4 +79,64 @@ test('production auth gate verifies exec.principal, nonce replay and entry/actor
   // privilege files must be owner-only
   const home3 = authHome(); fs.chmodSync(path.join(home3, 'mind', 'security', 'authority.json'), 0o644);
   assert.throws(() => createAuthGate({ dshHome: home3, now: () => now }).authorizeExec({ principal: vec.vectors[0].token }, { operation: 'memory.read', sea: 'xiyue' }), code('E_FORBIDDEN'));
+});
+
+
+test('session binding: sessionId must match exec.agent.id; absent sessionId is entry-level', () => {
+  const home = authHome(); const now = 1766500030;
+  const gate = createAuthGate({ dshHome: home, now: () => now });
+  assert.throws(() => gate.authenticate({ principal: vec.vectors[0].token, agent: { id: 'other-session' } }), code('E_FORBIDDEN'));
+  // failed session check must not consume the nonce for a correct retry
+  assert.equal(gate.authenticate({ principal: vec.vectors[0].token, agent: { id: 'session-1' } }).entryId, 'dsh-main');
+  assert.throws(() => gate.authenticate({ principal: vec.vectors[0].token, agent: { id: 'session-1' } }), code('E_REPLAY'));
+  // vector2 has no sessionId => entry-level principal, no session match required
+  const home2 = authHome(); const now2 = 1766500130;
+  const gate2 = createAuthGate({ dshHome: home2, now: () => now2 });
+  assert.equal(gate2.authenticate({ principal: vec.vectors[1].token }).entryId, 'android-pet');
+});
+
+test('HTTP authenticateHttp rejects session-bound tokens and accepts entry-level tokens', () => {
+  const home = authHome(); const gate = createAuthGate({ dshHome: home, now: () => 1766500030 });
+  assert.throws(() => gate.authenticateHttp({ headers: { 'x-dsh-principal': vec.vectors[0].token } }), code('E_FORBIDDEN'));
+  const home2 = authHome(); const gate2 = createAuthGate({ dshHome: home2, now: () => 1766500130 });
+  assert.equal(gate2.authenticateHttp({ headers: { 'x-dsh-principal': vec.vectors[1].token } }).entryId, 'android-pet');
+  assert.throws(() => gate2.authenticateHttp({ headers: {} }), code('E_UNAUTHORIZED'));
+});
+
+test('TTL default limit rejects overly long-lived principals and accepts boundary', () => {
+  const seed = Buffer.from(vec.testKeySeedHex, 'hex');
+  const priv = crypto.createPrivateKey({ key: Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), seed]), format: 'der', type: 'pkcs8' });
+  const iat = 1766500000;
+  const sign = (ttl) => {
+    const claims = { ...vec.vectors[0].claims, iat, exp: iat + ttl, jti: 'ttl-' + ttl + '-' + Math.random() };
+    const c = canonicalizePrincipal(claims);
+    const sig = crypto.sign(null, Buffer.concat([Buffer.from('DSH-MIND-SUITE-PRINCIPAL-V1\n'), Buffer.from(c)]), priv);
+    return { claims, token: 'v1.' + Buffer.from(c).toString('base64url') + '.' + sig.toString('base64url') };
+  };
+  const ok = sign(300);
+  assert.equal(verifyPrincipalToken(ok.token, { publicKeys: keys, now: iat + 1, nonceStore: store() }).jti, ok.claims.jti);
+  const over = sign(301);
+  assert.throws(() => verifyPrincipalToken(over.token, { publicKeys: keys, now: iat + 1, nonceStore: store() }), code('E_VALIDATION'));
+});
+
+test('security files reject symlinks (O_NOFOLLOW)', () => {
+  const home = authHome(); const dir = path.join(home, 'mind', 'security');
+  fs.renameSync(path.join(dir, 'authority.json'), path.join(dir, 'authority-real.json'));
+  fs.symlinkSync(path.join(dir, 'authority-real.json'), path.join(dir, 'authority.json'));
+  const gate = createAuthGate({ dshHome: home, now: () => 1766500030 });
+  const claims = gate.authenticate({ principal: vec.vectors[0].token, agent: { id: 'session-1' } });
+  assert.throws(() => gate.authorize(claims, { operation: 'memory.read', sea: 'xiyue' }), code('E_FORBIDDEN'));
+});
+
+test('background capability must be explicitly configured; public key symlink rejected', () => {
+  const home = authHome(); const af = path.join(home, 'mind', 'security', 'authority.json');
+  const a = JSON.parse(fs.readFileSync(af, 'utf8')); delete a.background; fs.writeFileSync(af, JSON.stringify(a), { mode: 0o600 });
+  const gate = createAuthGate({ dshHome: home, now: () => 1766500030 });
+  assert.throws(() => gate.authorizeBackground({ operation: 'memory.consolidate', sea: 'global' }), code('E_FORBIDDEN'));
+
+  const home2 = authHome(); const dir2 = path.join(home2, 'mind', 'security');
+  fs.renameSync(path.join(dir2, 'principal-keys.json'), path.join(dir2, 'principal-keys-real.json'));
+  fs.symlinkSync(path.join(dir2, 'principal-keys-real.json'), path.join(dir2, 'principal-keys.json'));
+  const gate2 = createAuthGate({ dshHome: home2, now: () => 1766500030 });
+  assert.throws(() => gate2.authenticate({ principal: vec.vectors[0].token, agent: { id: 'session-1' } }), code('E_FORBIDDEN'));
 });
