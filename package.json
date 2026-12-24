@@ -1,7 +1,7 @@
 {
   "name": "dsh-mind-sea",
-  "version": "1.1.0",
-  "description": "小鲸鱼四层记忆框架（多域版）：L1 识海 + L2 日记，支持多个识海域与多份人设按会话绑定、共用、启动校对失效绑定。",
+  "version": "1.2.0-m1-compat.1",
+  "description": "DSH Mind Sea M1 Compatibility Preview：M1 旧接口/旧数据兼容、统一授权和模式隔离过渡版。",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
@@ -9,14 +9,22 @@
     "./client": "./lib/client.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./auth-context": "./lib/auth-context.js",
+    "./runtime-mode": "./lib/runtime-mode.js",
+    "./auth-gate": "./lib/auth-gate.js",
+    "./legacy-compat": "./lib/legacy-compat.js",
+    "./memory-adapter": "./lib/memory-adapter.js",
+    "./upgrade": "./lib/upgrade.js"
   },
   "files": [
     "lib",
+    "bin",
     "locale",
     "icon.svg",
     "cordis.patch.yml",
     "README.md",
+    "docs",
     "LICENSE",
     "examples"
   ],
@@ -38,5 +46,8 @@
       "immediately": true
     }
   },
-  "private": true
+  "private": true,
+  "bin": {
+    "mind-transition": "./bin/mind-transition.mjs"
+  }
 }

@@ -1,5 +1,7 @@
 # dsh-mind-sea · 小鲸鱼四层记忆框架
 
+> **M1 Compatibility Preview（1.2.0-m1-compat.1）**：保留原工具接口与旧数据模型，增加统一 AuthContext/Authorizer、Test/Development/Production 模式隔离、旧数据适配和显式备份/升级/回滚。见 [docs/M1-COMPAT-PREVIEW.md](docs/M1-COMPAT-PREVIEW.md)。该版本是预发布候选，不自动安装、不自动迁移真实数据。
+
 给 DSH（DeepSeek Harness）用的**长期记忆插件**。它把《小鲸鱼四层记忆框架》里最容易被"上下文压缩/新开会话"冲掉的两层落成文件：
 
 ```

@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { canonicalizePrincipal } from '../lib/principal.js';
+import { createRuntimeMode } from '../lib/runtime-mode.js';
 
 const vec = JSON.parse(fs.readFileSync(new URL('./fixtures/principal-v1-test-vectors.json', import.meta.url), 'utf8'));
 const seed = Buffer.from(vec.testKeySeedHex, 'hex');
@@ -25,7 +26,8 @@ function call(route, { method = 'GET', url = '/', headers = {}, body = '' } = {}
 
 test('HTTP routes fail closed without Principal; valid entry-level token passes; session-bound token rejected', async () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'mind-http-'));
-  const dir = path.join(home, 'mind', 'security'); fs.mkdirSync(dir, { recursive: true });
+  const modeContext = createRuntimeMode({ mode: 'test', baseHome: home });
+  const dir = modeContext.securityRoot;
   fs.writeFileSync(path.join(dir, 'principal-keys.json'), JSON.stringify({ version: 1, keys: { 'host-key-1': vec.publicKey.rawHex } }), { mode: 0o600 });
   fs.writeFileSync(path.join(dir, 'authority.json'), JSON.stringify({
     version: 1,
@@ -39,11 +41,11 @@ test('HTTP routes fail closed without Principal; valid entry-level token passes;
       'android-pet-writer': { seas: ['xiyue', 'global'], actors: { owner: ['memory.write'] } },
     } } },
   }), { mode: 0o600 });
-  const old = process.env.DSH_HOME; process.env.DSH_HOME = home;
-  fs.mkdirSync(path.join(home, 'roles'), { recursive: true });
-  fs.writeFileSync(path.join(home, 'roles', '小鲸鱼.md'), '# 角色卡\n\n测试角色卡\n');
-  fs.mkdirSync(path.join(home, 'profiles', 'web'), { recursive: true });
-  fs.writeFileSync(path.join(home, 'profiles', 'web', 'cordis.patch.yml'), '- id: dsh-qq-bot\n    reply:\n      stylePrompt: |-\n        old\n');
+  const old = process.env.DSH_HOME; const oldMode = process.env.DSH_MIND_MODE; process.env.DSH_HOME = home; process.env.DSH_MIND_MODE = 'test';
+  fs.mkdirSync(path.join(modeContext.dataRoot, 'roles'), { recursive: true });
+  fs.writeFileSync(path.join(modeContext.dataRoot, 'roles', '小鲸鱼.md'), '# 角色卡\n\n测试角色卡\n');
+  fs.mkdirSync(path.join(modeContext.dataRoot, 'profiles', 'web'), { recursive: true });
+  fs.writeFileSync(path.join(modeContext.dataRoot, 'profiles', 'web', 'cordis.patch.yml'), '- id: dsh-qq-bot\n    reply:\n      stylePrompt: |-\n        old\n');
   try {
     const { apply } = await import('../lib/index.js');
     const routes = new Map(); const tools = new Map();
@@ -65,7 +67,7 @@ test('HTTP routes fail closed without Principal; valid entry-level token passes;
       assert.equal(r.body.ok, false, p);
     }
     const now = Math.floor(Date.now() / 1000);
-    const base = { v: 1, kid: 'host-key-1', iss: 'dsh-host', aud: 'dsh-mind-suite', characterId: 'xiyue', entryId: 'android-pet', actorId: '主人', iat: now, exp: now + 60, jti: 'http-valid-' + now };
+    const base = { v: 1, kid: 'host-key-1', iss: 'dsh-mind-suite-test-host', aud: 'dsh-mind-suite-test', characterId: 'xiyue', entryId: 'android-pet', actorId: '主人', iat: now, exp: now + 60, jti: 'http-valid-' + now };
     const token = signClaims(base);
     const ok = await call(routes.get('/dsh-mind-sea/state'), { url: '/dsh-mind-sea/state?sea=xiyue', headers: { 'x-dsh-principal': token } });
     assert.equal(ok.status, 200, JSON.stringify(ok.body));
@@ -130,5 +132,6 @@ test('HTTP routes fail closed without Principal; valid entry-level token passes;
     }
   } finally {
     if (old === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = old;
+    if (oldMode === undefined) delete process.env.DSH_MIND_MODE; else process.env.DSH_MIND_MODE = oldMode;
   }
 });
