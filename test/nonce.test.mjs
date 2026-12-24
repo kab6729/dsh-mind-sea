@@ -107,37 +107,64 @@ function waitForReady(dir, prefix, count, timeout = 10000) {
 function runBarrierWorkers(file, jtis, now) {
   const barrier = fs.mkdtempSync(path.join(os.tmpdir(), 'mind-barrier-'));
   const worker = fileURLToPath(new URL('./nonce-barrier-worker.mjs', import.meta.url));
+  let fail;
+  const failure = new Promise((_, reject) => { fail = reject; });
+  failure.catch(() => {});
   const jobs = jtis.map((jti, i) => new Promise((resolve, reject) => {
     const p = spawn(process.execPath, [worker, file, jti, String(now), barrier, 'w' + i], { stdio: ['ignore', 'pipe', 'pipe'] });
     let out = ''; p.stdout.on('data', d => out += d); p.stderr.on('data', d => out += d);
-    p.on('error', reject); p.on('close', c => c === 0 ? resolve(out.trim()) : reject(new Error('barrier worker exit ' + c + ': ' + out)));
+    p.on('error', (e) => { fail(e); reject(e); });
+    p.on('close', (c) => {
+      if (c === 0) return resolve(out.trim());
+      const e = new Error('barrier worker exit ' + c + ': ' + out);
+      fail(e); reject(e);
+    });
   }));
-  return { barrier, jobs };
+  return { barrier, jobs, failure };
 }
-async function driveBarriers(barrier, count) {
-  await waitForReady(barrier, 'start.', count);
+async function waitReady(barrier, prefix, count, failure) {
+  return Promise.race([waitForReady(barrier, prefix, count), failure]);
+}
+async function driveBarriers(barrier, count, failure) {
+  await waitReady(barrier, 'start.', count, failure);
   fs.writeFileSync(path.join(barrier, 'start.go'), '');
-  await waitForReady(barrier, 'publish.', count);
+  await waitReady(barrier, 'init.', count, failure);
+  fs.writeFileSync(path.join(barrier, 'init.go'), '');
+  await waitReady(barrier, 'publish.', count, failure);
   fs.writeFileSync(path.join(barrier, 'publish.go'), '');
-  await waitForReady(barrier, 'rank.', count);
+  await waitReady(barrier, 'rank.', count, failure);
   fs.writeFileSync(path.join(barrier, 'rank.go'), '');
 }
+function assertPublishedLockDir(file) {
+  const lockDir = file + '.lock.d';
+  const st = fs.lstatSync(lockDir);
+  assert.equal(st.isDirectory(), true);
+  assert.equal(st.isSymbolicLink(), false);
+  if (typeof process.getuid === 'function') assert.equal(st.uid, process.getuid());
+  assert.equal(st.mode & 0o7777, 0o700);
+  const leftovers = fs.readdirSync(path.dirname(lockDir)).filter(n => n.startsWith(path.basename(lockDir) + '.tmp-'));
+  assert.deepEqual(leftovers, []);
+}
 
-test('barrier-controlled same-jti lock: init race, candidate publish and rank release', async () => {
+test('barrier-controlled same-jti lock: init race, candidate publish and rank release', async (t) => {
   const file = tmpFile(); const now = 1766500000;
-  const { barrier, jobs } = runBarrierWorkers(file, ['jti-b1', 'jti-b1', 'jti-b1', 'jti-b1'], now);
-  await driveBarriers(barrier, 4);
+  const { barrier, jobs, failure } = runBarrierWorkers(file, ['jti-b1', 'jti-b1', 'jti-b1', 'jti-b1'], now);
+  t.after(() => { fs.rmSync(barrier, { recursive: true, force: true }); fs.rmSync(path.dirname(file), { recursive: true, force: true }); });
+  await driveBarriers(barrier, 4, failure);
   const outs = await Promise.all(jobs);
   assert.equal(outs.filter(x => x === 'ok').length, 1, outs.join(','));
   assert.equal(outs.filter(x => x === 'err:E_REPLAY').length, 3, outs.join(','));
+  assertPublishedLockDir(file);
 });
 
-test('barrier-controlled different-jti lock: all consumers pass after release', async () => {
+test('barrier-controlled different-jti lock: all consumers pass after release', async (t) => {
   const file = tmpFile(); const now = 1766500000;
-  const { barrier, jobs } = runBarrierWorkers(file, ['jti-x', 'jti-y', 'jti-z'], now);
-  await driveBarriers(barrier, 3);
+  const { barrier, jobs, failure } = runBarrierWorkers(file, ['jti-x', 'jti-y', 'jti-z'], now);
+  t.after(() => { fs.rmSync(barrier, { recursive: true, force: true }); fs.rmSync(path.dirname(file), { recursive: true, force: true }); });
+  await driveBarriers(barrier, 3, failure);
   const outs = await Promise.all(jobs);
   assert.deepEqual(outs, ['ok', 'ok', 'ok']);
+  assertPublishedLockDir(file);
 });
 
 test('lock directory rejects special permission bits', () => {
