@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { NonceStore } from '../lib/principal.js';
@@ -29,12 +30,12 @@ test('NonceStore multi-process: same jti serialized, different jti allowed', asy
 
 test('NonceStore ignores a dead-process candidate, never steals a live candidate', () => {
   const file = tmpFile(); const now = 1766500000;
-  const dir = file + '.lock.d'; fs.mkdirSync(dir, { mode: 0o700 });
+  const dir = file + '.lock.d'; fs.mkdirSync(dir, { mode: 0o700 }); fs.chmodSync(dir, 0o700);
   fs.writeFileSync(path.join(dir, 'dead.json'), JSON.stringify({ pid: 999999, host: os.hostname(), token: 'dead', procStart: null, createdAt: Date.now(), rank: 1 }), { mode: 0o600 });
   new NonceStore(file).consume(claims('jti-dead', now), now);
   assert.equal(fs.existsSync(path.join(dir, 'dead.json')), false); // dead candidate pruned after lock release
 
-  const file2 = tmpFile(); const dir2 = file2 + '.lock.d'; fs.mkdirSync(dir2, { mode: 0o700 });
+  const file2 = tmpFile(); const dir2 = file2 + '.lock.d'; fs.mkdirSync(dir2, { mode: 0o700 }); fs.chmodSync(dir2, 0o700);
   fs.writeFileSync(path.join(dir2, 'live.json'), JSON.stringify({ pid: process.pid, host: os.hostname(), token: 'other-live', procStart: null, createdAt: Date.now(), rank: 1 }), { mode: 0o600 });
   assert.throws(() => new NonceStore(file2, { lockTimeoutMs: 150 }).consume(claims('jti-live', now), now), e => e.code === 'E_LOCK_TIMEOUT');
   assert.equal(JSON.parse(fs.readFileSync(path.join(dir2, 'live.json'), 'utf8')).token, 'other-live'); // not stolen
@@ -51,7 +52,7 @@ test('NonceStore directory fsync failure is fail-closed', () => {
 
 test('NonceStore stale lock reclaim under concurrent contenders and orphan owner file', async () => {
   const file = tmpFile(); const now = 1766500000;
-  const dir = file + '.lock.d'; fs.mkdirSync(dir, { mode: 0o700 });
+  const dir = file + '.lock.d'; fs.mkdirSync(dir, { mode: 0o700 }); fs.chmodSync(dir, 0o700);
   fs.writeFileSync(path.join(dir, 'dead.json'), JSON.stringify({ pid: 999999, host: os.hostname(), token: 'dead', procStart: null, createdAt: Date.now(), rank: 1 }), { mode: 0o600 });
   // orphan temp file from a crash before rename must not block acquisition
   fs.writeFileSync(path.join(dir, '.tmp-999999-orphan'), '{}', { mode: 0o600 });
@@ -88,4 +89,72 @@ test('candidate lock is reusable after owner release and leaves no gate artifact
   const files = fs.readdirSync(dir);
   assert.equal(files.filter(n => n.endsWith('.json')).length, 0);
   assert.equal(files.filter(n => n.includes('reclaim') || n.includes('gate')).length, 0);
+});
+
+function waitForReady(dir, prefix, count, timeout = 10000) {
+  return new Promise((resolve, reject) => {
+    const deadline = Date.now() + timeout;
+    const tick = () => {
+      let files = [];
+      try { files = fs.readdirSync(dir); } catch {}
+      if (files.filter(n => n.startsWith(prefix) && n.endsWith('.ready')).length >= count) return resolve(files);
+      if (Date.now() >= deadline) return reject(new Error('barrier ready timeout: ' + prefix));
+      setTimeout(tick, 10);
+    };
+    tick();
+  });
+}
+function runBarrierWorkers(file, jtis, now) {
+  const barrier = fs.mkdtempSync(path.join(os.tmpdir(), 'mind-barrier-'));
+  const worker = fileURLToPath(new URL('./nonce-barrier-worker.mjs', import.meta.url));
+  const jobs = jtis.map((jti, i) => new Promise((resolve, reject) => {
+    const p = spawn(process.execPath, [worker, file, jti, String(now), barrier, 'w' + i], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = ''; p.stdout.on('data', d => out += d); p.stderr.on('data', d => out += d);
+    p.on('error', reject); p.on('close', c => c === 0 ? resolve(out.trim()) : reject(new Error('barrier worker exit ' + c + ': ' + out)));
+  }));
+  return { barrier, jobs };
+}
+async function driveBarriers(barrier, count) {
+  await waitForReady(barrier, 'start.', count);
+  fs.writeFileSync(path.join(barrier, 'start.go'), '');
+  await waitForReady(barrier, 'publish.', count);
+  fs.writeFileSync(path.join(barrier, 'publish.go'), '');
+  await waitForReady(barrier, 'rank.', count);
+  fs.writeFileSync(path.join(barrier, 'rank.go'), '');
+}
+
+test('barrier-controlled same-jti lock: init race, candidate publish and rank release', async () => {
+  const file = tmpFile(); const now = 1766500000;
+  const { barrier, jobs } = runBarrierWorkers(file, ['jti-b1', 'jti-b1', 'jti-b1', 'jti-b1'], now);
+  await driveBarriers(barrier, 4);
+  const outs = await Promise.all(jobs);
+  assert.equal(outs.filter(x => x === 'ok').length, 1, outs.join(','));
+  assert.equal(outs.filter(x => x === 'err:E_REPLAY').length, 3, outs.join(','));
+});
+
+test('barrier-controlled different-jti lock: all consumers pass after release', async () => {
+  const file = tmpFile(); const now = 1766500000;
+  const { barrier, jobs } = runBarrierWorkers(file, ['jti-x', 'jti-y', 'jti-z'], now);
+  await driveBarriers(barrier, 3);
+  const outs = await Promise.all(jobs);
+  assert.deepEqual(outs, ['ok', 'ok', 'ok']);
+});
+
+test('lock directory rejects special permission bits', () => {
+  const file = tmpFile(); const now = 1766500000; const dir = file + '.lock.d';
+  fs.mkdirSync(dir, { mode: 0o700 }); fs.chmodSync(dir, 0o4700);
+  assert.throws(() => new NonceStore(file).consume(claims('jti-dir-special', now), now), e => e.code === 'E_FORBIDDEN');
+});
+
+
+test('candidate temp file creation is exclusive and does not overwrite existing temp', () => {
+  const file = tmpFile(); const now = 1766500000;
+  const dir = file + '.lock.d'; fs.mkdirSync(dir, { mode: 0o700 }); fs.chmodSync(dir, 0o700);
+  const victim = path.join(dir, `.tmp-${process.pid}-fixed`);
+  fs.writeFileSync(victim, 'marker', { mode: 0o600 });
+  const orig = crypto.randomUUID; let n = 0;
+  crypto.randomUUID = () => (++n === 2 ? 'fixed' : 'u' + n);
+  try { new NonceStore(file).consume(claims('jti-temp-exclusive', now), now); }
+  finally { crypto.randomUUID = orig; }
+  assert.equal(fs.readFileSync(victim, 'utf8'), 'marker');
 });

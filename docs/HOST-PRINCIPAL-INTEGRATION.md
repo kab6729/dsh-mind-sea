@@ -16,7 +16,7 @@
 6. 后台巩固不是绕过权限的写入：`authority.json` 必须显式配置 `background` 内部 capability（`characterId/entryId/actorId`）并授予 `memory.consolidate` 与对应海域；未配置时后台任务拒绝执行。
 7. Principal 默认最大 TTL 为 300 秒，宿主可通过 `maxTtlSec` 配置但不能无限期；`sessionId` 存在时必须等于实际 `exec.agent.id`，缺失时为入口级 Principal。
 8. 普通 `memory.write` 不自动拥有 core 写入：HTTP `/node` 和 `mind_remember` 的 `level="core"` 需要独立 `memory.core.write`；来源由 Principal 主体推导，调用方伪造 `source` 直接拒绝，`actorId="owner"` 本身不等于授权，写入 owner 来源还必须拥有独立 `memory.source.owner` 权限；`/node` 默认等级改为 normal。
-9. Nonce 锁改为无回收 gate 的候选文件协议：每个进程在 0700 锁目录中以原子 rename 发布完整候选文件，分配单调 rank 后按 `(rank, token)` 选唯一持有者；持有者只删除自己的候选文件，死亡候选由 liveness 判定忽略并可清理，不移动或删除其他进程的新锁；锁目录、候选文件与 nonce 数据文件均走严格 0600/O_NOFOLLOW/owner/fstat/fd 路径校验，目录 fsync 失败 fail-closed。
+9. Nonce 锁改为无回收 gate 的候选文件协议：锁目录通过预先 chmod 0700 的临时目录原子 rename 首次发布（处理 mkdir/EEXIST 竞争与继承 setgid），后续严格校验完整 `07777` 权限位为 0700；每个进程以排他临时文件发布完整候选文件，分配单调 rank 后按 `(rank, token)` 选唯一持有者；持有者只删除自己的候选文件，死亡候选由 liveness 判定忽略并可清理，不移动或删除其他进程的新锁；锁目录、候选文件与 nonce 数据文件均走严格 0600/O_NOFOLLOW/owner/fstat/fd 路径校验，目录 fsync 失败 fail-closed。
 10. Android 事件队列后续在宿主侧签发同一 Principal 或等价 capability，Node/Android 共用测试向量。
 
 ## 当前未完成
