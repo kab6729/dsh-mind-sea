@@ -135,6 +135,7 @@ async function driveBarriers(barrier, count, failure) {
   await waitReady(barrier, 'rank.', count, failure);
   fs.writeFileSync(path.join(barrier, 'rank.go'), '');
 }
+function readJson(file) { return JSON.parse(fs.readFileSync(file, 'utf8')); }
 function assertPublishedLockDir(file) {
   const lockDir = file + '.lock.d';
   const st = fs.lstatSync(lockDir);
@@ -144,6 +145,31 @@ function assertPublishedLockDir(file) {
   assert.equal(st.mode & 0o7777, 0o700);
   const leftovers = fs.readdirSync(path.dirname(lockDir)).filter(n => n.startsWith(path.basename(lockDir) + '.tmp-'));
   assert.deepEqual(leftovers, []);
+  assert.equal(fs.readdirSync(lockDir).filter(n => n.startsWith('test-init-marker-')).length, 1);
+}
+function assertInitRecords(barrier, count) {
+  const tags = Array.from({ length: count }, (_, i) => 'w' + i);
+  const renames = tags.map(tag => readJson(path.join(barrier, 'rename.' + tag + '.json')));
+  const successes = renames.filter(r => r.success);
+  const failures = renames.filter(r => !r.success);
+  assert.equal(successes.length, 1, JSON.stringify(renames));
+  assert.equal(failures.length, count - 1, JSON.stringify(renames));
+  for (const f of failures) {
+    assert.ok(['EEXIST', 'ENOTEMPTY'].includes(f.code), JSON.stringify(f));
+    const re = readJson(path.join(barrier, 'recheck.' + f.tag + '.json'));
+    assert.equal(re.rechecked, true);
+    assert.equal(re.isDirectory, true);
+    assert.equal(re.isSymbolicLink, false);
+    assert.equal(re.mode & 0o7777, 0o700);
+    if (typeof process.getuid === 'function') assert.equal(re.uid, process.getuid());
+  }
+  for (const tag of tags) {
+    const fin = readJson(path.join(barrier, 'final.' + tag + '.json'));
+    assert.equal(fin.isDirectory, true);
+    assert.equal(fin.isSymbolicLink, false);
+    assert.equal(fin.mode & 0o7777, 0o700);
+    assert.equal(fin.ownerOk, true);
+  }
 }
 
 test('barrier-controlled same-jti lock: init race, candidate publish and rank release', async (t) => {
@@ -155,6 +181,7 @@ test('barrier-controlled same-jti lock: init race, candidate publish and rank re
   assert.equal(outs.filter(x => x === 'ok').length, 1, outs.join(','));
   assert.equal(outs.filter(x => x === 'err:E_REPLAY').length, 3, outs.join(','));
   assertPublishedLockDir(file);
+  assertInitRecords(barrier, 4);
 });
 
 test('barrier-controlled different-jti lock: all consumers pass after release', async (t) => {
@@ -165,6 +192,7 @@ test('barrier-controlled different-jti lock: all consumers pass after release', 
   const outs = await Promise.all(jobs);
   assert.deepEqual(outs, ['ok', 'ok', 'ok']);
   assertPublishedLockDir(file);
+  assertInitRecords(barrier, 3);
 });
 
 test('lock directory rejects special permission bits', () => {
