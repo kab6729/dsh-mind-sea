@@ -35,6 +35,8 @@ dsh plugin --profile <你的profile> add /path/to/dsh-mind-sea
 |---|---|
 | `mind_remember` | 记一条事实（≤200 字，一条一件事）。她自己只能写 normal/important，`core` 只能由主人加 |
 | `mind_recall` | 按话题检索旧事（字面匹配 + 图扩散 + 权重加权，低于阈值不返回） |
+| `mind_find` | M1 新增：只读原文柜查询（兼容工具） |
+| `mind_read` | M1 新增：按 ref 只读原文上下文 |
 | `mind_diary_write` | 写日记（≤300 字，一天 1~3 条） |
 | `mind_diary_read` | 读最近日记 |
 | `mind_stats` | 看规模：节点数 / 层分布 / 最老最新 / 权重最高的几条 |

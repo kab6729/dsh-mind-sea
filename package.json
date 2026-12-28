@@ -15,7 +15,10 @@
     "./auth-gate": "./lib/auth-gate.js",
     "./legacy-compat": "./lib/legacy-compat.js",
     "./memory-adapter": "./lib/memory-adapter.js",
-    "./upgrade": "./lib/upgrade.js"
+    "./upgrade": "./lib/upgrade.js",
+    "./chatlog": "./lib/chatlog.js",
+    "./memory-service": "./lib/memory-service.js",
+    "./embedding": "./lib/embedding.js"
   },
   "files": [
     "lib",

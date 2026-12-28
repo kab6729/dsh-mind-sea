@@ -11,10 +11,10 @@
 - `mind_diary_read`: `limit` 默认 10，读取 1..100。
 - `mind_stats`: 无参数。
 - `mind_consolidate`: `abstract` 默认 false。
-- `mind_find` / `mind_read` 在原始 m1 的 `TOOL_OPERATIONS` 中预留，但原始 m1 没有实现/注册；本过渡版不伪造这两个旧接口。
+- `mind_find` / `mind_read` 在原始 m1 的 `TOOL_OPERATIONS` 中预留，但原始 m1 没有实现/注册；本轮 M1 作为新增工具实现只读 chatlog 查询/读取，不把它们伪装成原 m1 已有接口。
 - 旧数据模型：`mind/seas/<sea>/mind_graph.json`、`diary/riji.jsonl`、`state.json`、`profiles/*.md`、`config.json`、`bindings.json`。旧节点和日记读取不删除、不改写。
 
-## 适配层
+## 适配层与统一运行底座
 
 - `lib/legacy-compat.js`：原始工具名、参数、默认值、返回类型和错误语义清单。
 - `lib/memory-adapter.js`：把旧 `mind_graph` 节点只读映射为统一 `MemoryRecord`；无 `characterId/entryId` 或与当前上下文不匹配的记录标记为 `quarantine`，不创建第二套存储。旧工具写操作仍通过单一 `mind.js` 图存储。
@@ -43,5 +43,5 @@
 
 - D-07 Production 宿主 Principal 签发/可信注入：外部依赖，当前不能宣称生产认证可用。
 - Android Kotlin 可靠通信队列、真实宿主集成：未实现。
-- 原始 m1 没有 `mind_find/mind_read` 实现，故不属于可保留旧接口；suite 中的 chatlog 原型不在本过渡版中冒充旧接口。
-- 新 Memory 的完整共享/版本/向量/摘要架构尚未在 m1 实现；本过渡版仅提供兼容读取/适配、单一旧图写路径、备份升级回滚和统一安全底座。
+- 原始 m1 没有 `mind_find/mind_read` 实现；本轮作为 M1 新增只读 chatlog 工具接入。
+- 新 Memory 的完整共享/向量候选评估/全量增量迁移和 Android 真机验收仍需继续验证；当前已接入单一旧图底座、MemoryService、非破坏巩固、持久化本地向量索引和兼容 layering。

@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { createRuntimeMode, resolveRuntimeMode, resolveDataPath, getRuntimeMode, MODES } from '../lib/runtime-mode.js';
-import { AUTH_LEVELS } from '../lib/auth-context.js';
+import { AUTH_LEVELS, createPluginLocalContext } from '../lib/auth-context.js';
 import { createAuthContext, createAuthorizer } from '../lib/auth-context.js';
 import { createAuthGate } from '../lib/auth-gate.js';
 import { configureMindDataRoot, saveConfig, loadGraph, saveGraph, recall, renderInjection, stats } from '../lib/mind.js';
@@ -154,6 +154,13 @@ test('Authorizer enforces identity, operation, resource, restricted and replay r
   assert.equal(authorizer.decide(local, { operation: 'memory.consolidate', sea: 'xiyue' }).allow, true);
   assert.equal(authorizer.decide(local, { operation: 'memory.write', sea: 'xiyue' }).code, 'E_FORBIDDEN');
   assert.equal(authorizer.decide(local, { operation: 'memory.admin', sea: 'xiyue' }).code, 'E_FORBIDDEN');
+  const pluginLocal = createPluginLocalContext({ modeContext });
+  assert.equal(pluginLocal.authLevel, 'plugin-local'); assert.equal(pluginLocal.characterId, 'plugin-local');
+  assert.equal(authorizer.decide(pluginLocal, { operation: 'memory.read', sea: 'global' }).allow, true);
+  assert.equal(authorizer.decide(pluginLocal, { operation: 'memory.write', sea: 'global' }).allow, true);
+  assert.equal(authorizer.decide(pluginLocal, { operation: 'memory.consolidate', sea: 'global' }).allow, true);
+  assert.equal(authorizer.decide(pluginLocal, { operation: 'memory.core.write', sea: 'global' }).code, 'E_FORBIDDEN');
+  assert.equal(authorizer.decide(pluginLocal, { operation: 'memory.read', sea: 'xiyue' }).code, 'E_FORBIDDEN');
 });
 
 test('mode-specific auth gates reject other modes, keys and issuers', () => {

@@ -7,7 +7,7 @@ import crypto from 'node:crypto';
 import { createRuntimeMode } from '../lib/runtime-mode.js';
 import { canonicalizePrincipal } from '../lib/principal.js';
 import { legacyToolDefs } from '../lib/index.js';
-import { assertLegacyToolDefs, LEGACY_TOOL_NAMES, LEGACY_RESERVED_TOOLS } from '../lib/legacy-compat.js';
+import { assertLegacyToolDefs, LEGACY_TOOL_NAMES, LEGACY_RESERVED_TOOLS, M1_ADDED_TOOL_NAMES } from '../lib/legacy-compat.js';
 import { normalizeLegacyNode, listLegacyRecords, listMappedLegacyRecords, listQuarantinedLegacyRecords } from '../lib/memory-adapter.js';
 import { createBackup, verifyBackup, upgrade, restoreBackup, scanLegacyData, migrateLegacyData, verifyMigration } from '../lib/upgrade.js';
 
@@ -21,8 +21,9 @@ function token(now, actor = 'owner') { return sign({ v: 1, kid: 'host-key-1', is
 
 test('legacy tool manifest matches actual m1 tool definitions and does not invent tools', () => {
   assert.equal(assertLegacyToolDefs(legacyToolDefs), true);
-  assert.deepEqual(legacyToolDefs.map(d => d.name), [...LEGACY_TOOL_NAMES]);
-  for (const name of LEGACY_RESERVED_TOOLS) assert.equal(legacyToolDefs.some(d => d.name === name), false);
+  for (const name of LEGACY_TOOL_NAMES) assert.equal(legacyToolDefs.some(d => d.name === name), true);
+  for (const name of M1_ADDED_TOOL_NAMES) assert.equal(legacyToolDefs.some(d => d.name === name), true);
+  for (const name of LEGACY_RESERVED_TOOLS) assert.equal(LEGACY_TOOL_NAMES.includes(name), false);
   const remember = legacyToolDefs.find(d => d.name === 'mind_remember');
   assert.equal(remember.parameters.properties.level.enum.join(','), 'normal,important');
   assert.equal(remember.parameters.properties.source.enum.join(','), 'owner,self,group,web');
@@ -54,7 +55,8 @@ test('legacy tools remain callable through AuthGate and write the single legacy 
     const tools = new Map(); const routes = new Map();
     const ctx = { tools: { register(d) { tools.set(d.name, d); } }, systemPrompt: { section() {} }, on() {}, effect() { return () => {}; }, inject: (_d, cb) => cb({ effect(fn) { fn(); }, webServer: { register(r) { routes.set(r.path, r); } } }) };
     apply(ctx);
-    assert.deepEqual([...tools.keys()].sort(), [...LEGACY_TOOL_NAMES].sort());
+    for (const name of LEGACY_TOOL_NAMES) assert.equal(tools.has(name), true);
+    for (const name of M1_ADDED_TOOL_NAMES) assert.equal(tools.has(name), true);
     const now = Math.floor(Date.now() / 1000); const exec = () => ({ principal: token(now), agent: { id: 'legacy-session' } });
     const oldOutRecall = await tools.get('mind_recall').execute({ query: '旧数据' }, exec());
     assert.match(oldOutRecall, /旧数据事实/);
@@ -72,7 +74,9 @@ test('legacy tools remain callable through AuthGate and write the single legacy 
     assert.match(outStats, /当前识海域/);
     const outConsolidate = await tools.get('mind_consolidate').execute({ abstract: false }, exec());
     assert.match(outConsolidate, /巩固完成/);
-    await assert.rejects(() => tools.get('mind_recall').execute({ query: '旧接口' }, {}), e => e.code === 'E_UNAUTHORIZED');
+    const localRecall = await tools.get('mind_recall').execute({ query: '旧接口' }, {});
+    assert.match(localRecall, /旧接口事实/);
+    await assert.rejects(() => tools.get('mind_remember').execute({ text: 'plugin local core', level: 'core' }, {}), e => e.code === 'E_FORBIDDEN');
     const records = listLegacyRecords('global');
     assert.equal(records.length, 2); assert.equal(listMappedLegacyRecords('global').length, 1); assert.equal(listQuarantinedLegacyRecords('global').length, 1);
   } finally {
