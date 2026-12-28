@@ -59,9 +59,9 @@ test('legacy tools remain callable through AuthGate and write the single legacy 
     for (const name of M1_ADDED_TOOL_NAMES) assert.equal(tools.has(name), true);
     const now = Math.floor(Date.now() / 1000); const exec = () => ({ principal: token(now), agent: { id: 'legacy-session' } });
     const oldOutRecall = await tools.get('mind_recall').execute({ query: '旧数据' }, exec());
-    assert.match(oldOutRecall, /旧数据事实/);
+    assert.equal(/旧数据事实/.test(oldOutRecall), false);
     const oldOutDiary = await tools.get('mind_diary_read').execute({}, exec());
-    assert.match(oldOutDiary, /旧日记内容/);
+    assert.equal(/旧日记内容/.test(oldOutDiary), false);
     const outRemember = await tools.get('mind_remember').execute({ text: '旧接口事实', tags: ['legacy'] }, exec());
     assert.match(outRemember, /记下了/);
     const outRecall = await tools.get('mind_recall').execute({ query: '旧接口' }, exec());
@@ -69,16 +69,18 @@ test('legacy tools remain callable through AuthGate and write the single legacy 
     const outDiary = await tools.get('mind_diary_write').execute({ mood: '平静', content: '旧日记' }, exec());
     assert.match(outDiary, /写好了/);
     const outDiaryRead = await tools.get('mind_diary_read').execute({}, exec());
-    assert.match(outDiaryRead, /旧日记内容/);
+    assert.match(outDiaryRead, /旧日记/);
+    assert.equal(/旧日记内容/.test(outDiaryRead), false);
     const outStats = await tools.get('mind_stats').execute({}, exec());
     assert.match(outStats, /当前识海域/);
     const outConsolidate = await tools.get('mind_consolidate').execute({ abstract: false }, exec());
     assert.match(outConsolidate, /巩固完成/);
-    const localRecall = await tools.get('mind_recall').execute({ query: '旧接口' }, {});
-    assert.match(localRecall, /旧接口事实/);
+    assert.match(await tools.get('mind_remember').execute({ text: 'plugin local fact' }, {}), /记下了/);
+    const localRecall = await tools.get('mind_recall').execute({ query: 'plugin local' }, {});
+    assert.match(localRecall, /plugin local fact/);
     await assert.rejects(() => tools.get('mind_remember').execute({ text: 'plugin local core', level: 'core' }, {}), e => e.code === 'E_FORBIDDEN');
     const records = listLegacyRecords('global');
-    assert.equal(records.length, 2); assert.equal(listMappedLegacyRecords('global').length, 1); assert.equal(listQuarantinedLegacyRecords('global').length, 1);
+    assert.equal(records.length, 3); assert.equal(listMappedLegacyRecords('global').length, 2); assert.equal(listQuarantinedLegacyRecords('global').length, 1);
   } finally {
     if (oldHome === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = oldHome;
     if (oldMode === undefined) delete process.env.DSH_MIND_MODE; else process.env.DSH_MIND_MODE = oldMode;

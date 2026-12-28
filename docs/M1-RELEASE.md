@@ -21,6 +21,15 @@
 - `lib/upgrade.js`：显式备份、校验、升级、回滚；不自动执行全量迁移，不修改源数据目录。升级目标保留密码学/模式 security 目录，写入 `.transition.json` 标记以支持重复升级幂等。
 - `bin/mind-transition.mjs`：`scan`、`backup`、`verify`、`upgrade`、`rollback` 操作入口。
 
+## 记录归属、隐私与 quarantine
+
+- 所有 MemoryRecord 操作都会检查目标记录的 `characterId`、`entryId`、`privacyScope`、`status` 和 `version`；无归属旧记录不会被当前入口认领。
+- 普通 read/find/recall/history/revise/archive/restore/forget/relations/relate/unlink/consolidate/export 均执行同一归属规则；跨入口、无归属、quarantine 和 restricted 记录默认拒绝。
+- `relations` 只返回两端都可访问的边；`relate`/`unlink` 验证两端节点；consolidate 只处理当前身份可见的记录，不跨入口归档。
+- 旧日记行没有归属元数据时保持隔离；新日记写入带 `characterId/entryId`。
+- 原文柜（`mind_find`/`mind_read`）需要 `runtime/chatlog-ownership.json` 中可验证的会话归属；无归属会话不返回标题、路径、时间或内容，ref 会话也必须通过相同授权。
+- 永久删除仅允许显式 `memory.admin`，普通 Plugin-Local 不可执行；HTTP `/node forget` 只归档并保留审计路径。
+
 ## 升级/回滚步骤（必须由 owner 显式执行）
 
 1. `node bin/mind-transition.mjs scan --source <旧数据根>` 识别数据格式与计数/哈希。
@@ -35,6 +44,7 @@
 
 - `lib/runtime-mode.js`：Test / Development / Production 模式；数据根分别为 `<DSH_HOME>/mind-modes/<mode>/`；模式目录要求真实目录、owner、`07777 == 0700`，路径解析拒绝路径穿越和符号链接逃逸。
 - Test/Development 通过启动配置 `DSH_MIND_MODE` 选择；Production 需要宿主提供的可信 mode provider，当前插件没有该 provider 时失败关闭，D-07 真实宿主认证仍是外部依赖。
+- 当前无宿主 mode provider 时，`apply()` 使用受限 Plugin-Local + legacy `$DSH_HOME/mind` 根目录运行普通读写/检索/日记/巩固；这不是 Host-Verified，也不会获得 owner/admin/core 权限。
 - `lib/auth-context.js` 与 `lib/auth-gate.js`：AuthContext / Authorizer；工具、HTTP 和背景入口走同一授权决策；旧工具也经过门禁。
 - 运行中修改模式/数据根：`getRuntimeMode()` 进程内固定，`configureMindDataRoot()` 拒绝切换。
 - 授权拒绝、模式不匹配、数据隔离、quarantine、restricted、permissions version 等使用统一 `E_*` 错误码。

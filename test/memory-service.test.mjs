@@ -10,7 +10,8 @@ import { MemoryService } from '../lib/memory-service.js';
 import { createEmbeddingProvider, vectorSearch } from '../lib/embedding.js';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'mind-service-'));
-const authority = () => ({ version: 1, permissionsVersion: '1', characters: { xiyue: { entries: { 'dsh-main': { seas: ['global'], actors: { owner: ['memory.read', 'memory.write', 'memory.core.write', 'memory.source.owner', 'memory.consolidate', 'memory.admin'] } } } } } });
+const perms = ['memory.read', 'memory.write', 'memory.core.write', 'memory.source.owner', 'memory.consolidate'];
+const authority = () => ({ version: 1, permissionsVersion: '1', characters: { xiyue: { entries: { 'dsh-main': { seas: ['global'], actors: { owner: perms } }, other: { seas: ['global'], actors: { owner2: perms } }, admin: { seas: ['global'], actors: { admin: [...perms, 'memory.admin'] } } } } } });
 let shared = null;
 function setup() {
   if (shared) return shared;
@@ -18,7 +19,9 @@ function setup() {
   configureMindDataRoot(modeContext);
   const authorizer = createAuthorizer({ modeContext, authority: authority() });
   const ctx = createAuthContext({ modeContext, claims: { characterId: 'xiyue', entryId: 'dsh-main', actorId: 'owner' }, caller: 'tool', authSource: 'test-signer' });
-  shared = { modeContext, authorizer, ctx, svc: new MemoryService({ authorizer }) };
+  const other = createAuthContext({ modeContext, claims: { characterId: 'xiyue', entryId: 'other', actorId: 'owner2' }, caller: 'tool', authSource: 'test-signer' });
+  const admin = createAuthContext({ modeContext, claims: { characterId: 'xiyue', entryId: 'admin', actorId: 'admin' }, caller: 'tool', authSource: 'test-signer' });
+  shared = { modeContext, authorizer, ctx, other, admin, svc: new MemoryService({ authorizer }) };
   return shared;
 }
 const code = (c) => (e) => e.code === c;
@@ -43,7 +46,8 @@ test('MemoryService uses the single legacy graph with ownership, revisions, reca
   const provider = createEmbeddingProvider();
   const vec = vectorSearch([{ id: 'r', content: 'alpha beta memory' }], 'alpha beta', provider, 1);
   assert.equal(vec.items.length, 1); assert.equal(vec.degraded, false);
-  assert.equal(svc.exportData(ctx, { sea }).records.some((r) => r.id === rec.id), true);
+  const { admin } = setup();
+  assert.equal(svc.exportData(admin, { sea }).records.some((r) => r.id === rec.id), true);
 });
 
 test('MemoryService consolidate defaults to dry-run and apply archives without deleting originals', () => {
@@ -61,4 +65,35 @@ test('MemoryService consolidate defaults to dry-run and apply archives without d
   assert.equal(graph.nodes.some((n) => n.id === b.id && n.status === 'archived'), true);
   assert.equal(graph.nodes.some((n) => n.id === a.id && (n.sourceRecordIds || []).includes(b.id)), true);
   assert.equal(svc.history(ctx, { sea, id: b.id }).length, 2);
+});
+
+test('MemoryService enforces record ownership, quarantine, relations and consolidation boundaries', async () => {
+  const { modeContext, ctx, other, svc } = setup(); const sea = 'global';
+  const own = svc.remember(ctx, { sea, text: 'ownership record alpha unique', tags: ['own'] });
+  const foreign = svc.remember(other, { sea, text: 'ownership record beta unique', tags: ['foreign'] });
+  const visibleBefore = svc.stats(ctx, { sea }).nodes;
+  const graphFile = path.join(modeContext.dataRoot, 'seas', sea, 'mind_graph.json');
+  const graph = JSON.parse(fs.readFileSync(graphFile, 'utf8'));
+  graph.nodes.push({ id: 'legacy-unowned', text: 'legacy quarantine secret', level: 'normal', source: 'owner', tags: [], created: 1, updated: 2 });
+  fs.writeFileSync(graphFile, JSON.stringify(graph));
+  for (const fn of [
+    () => svc.read(other, { sea, id: own.id }),
+    () => svc.revise(other, { sea, id: own.id, text: 'hijack' }),
+    () => svc.archive(other, { sea, id: own.id }),
+    () => svc.history(other, { sea, id: own.id }),
+    () => svc.read(ctx, { sea, id: 'legacy-unowned' }),
+    () => svc.revise(ctx, { sea, id: 'legacy-unowned', text: 'hijack legacy' }),
+    () => svc.archive(ctx, { sea, id: 'legacy-unowned' }),
+  ]) assert.throws(fn, (e) => e.code === 'E_FORBIDDEN');
+  assert.equal(svc.find(ctx, { sea, query: { text: 'secret' } }).length, 0);
+  assert.equal(svc.recall(ctx, { sea, query: 'secret' }).items.length, 0);
+  assert.equal(svc.stats(ctx, { sea }).nodes, visibleBefore);
+  const key = fs.readFileSync(graphFile, 'utf8'); const after = JSON.parse(key);
+  assert.equal(after.nodes.find((n) => n.id === 'legacy-unowned').status, undefined);
+  // consolidate must not archive the other entry's record
+  const ownDup = svc.remember(ctx, { sea, text: own.content, tags: [] });
+  svc.consolidate(ctx, { sea, apply: true });
+  const g2 = JSON.parse(fs.readFileSync(graphFile, 'utf8'));
+  assert.equal(g2.nodes.find((n) => n.id === foreign.id).status, 'active');
+  assert.equal(g2.nodes.find((n) => n.id === ownDup.id).status, 'archived');
 });
