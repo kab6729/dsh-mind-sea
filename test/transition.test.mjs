@@ -9,7 +9,7 @@ import { canonicalizePrincipal } from '../lib/principal.js';
 import { legacyToolDefs } from '../lib/index.js';
 import { assertLegacyToolDefs, LEGACY_TOOL_NAMES, LEGACY_RESERVED_TOOLS } from '../lib/legacy-compat.js';
 import { normalizeLegacyNode, listLegacyRecords, listMappedLegacyRecords, listQuarantinedLegacyRecords } from '../lib/memory-adapter.js';
-import { createBackup, verifyBackup, upgrade, restoreBackup, scanLegacyData } from '../lib/upgrade.js';
+import { createBackup, verifyBackup, upgrade, restoreBackup, scanLegacyData, migrateLegacyData, verifyMigration } from '../lib/upgrade.js';
 
 const tmp = (p) => fs.mkdtempSync(path.join(os.tmpdir(), 'mind-trans-' + p + '-'));
 const code = (c) => (e) => e.code === c;
@@ -74,8 +74,7 @@ test('legacy tools remain callable through AuthGate and write the single legacy 
     assert.match(outConsolidate, /巩固完成/);
     await assert.rejects(() => tools.get('mind_recall').execute({ query: '旧接口' }, {}), e => e.code === 'E_UNAUTHORIZED');
     const records = listLegacyRecords('global');
-    assert.equal(records.length, 2); assert.equal(records.every(r => r.migration.state === 'quarantine'), true); assert.equal(listMappedLegacyRecords('global').length, 0);
-    assert.equal(listQuarantinedLegacyRecords('global').length, 2);
+    assert.equal(records.length, 2); assert.equal(listMappedLegacyRecords('global').length, 1); assert.equal(listQuarantinedLegacyRecords('global').length, 1);
   } finally {
     if (oldHome === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = oldHome;
     if (oldMode === undefined) delete process.env.DSH_MIND_MODE; else process.env.DSH_MIND_MODE = oldMode;
@@ -100,8 +99,10 @@ test('backup, explicit upgrade, idempotency, interruption and rollback preserve 
   assert.equal(fs.existsSync(path.join(target, '.transition.json')), false);
   assert.equal(fs.readFileSync(path.join(target, 'security', 'keep.txt'), 'utf8'), 'mode-auth');
   // successful explicit upgrade
+  const dry = migrateLegacyData({ sourceRoot: src, targetRoot: target, backupRoot: backups, dryRun: true }); assert.equal(dry.dryRun, true);
   const up = upgrade({ sourceRoot: src, targetRoot: target, backupRoot: backups });
   assert.equal(up.upgraded, true); assert.equal(scanLegacyData(src).hash, before);
+  assert.equal(verifyMigration({ sourceRoot: src, targetRoot: target }).ok, true);
   assert.equal(fs.readFileSync(path.join(target, 'seas', 'global', 'mind_graph.json'), 'utf8').includes('old1'), true);
   assert.equal(fs.readFileSync(path.join(target, 'security', 'keep.txt'), 'utf8'), 'mode-auth');
   // idempotent repeat
@@ -121,6 +122,9 @@ test('backup corruption and unsafe source are rejected', () => {
   const b = createBackup({ sourceRoot: src, backupRoot: backups }); verifyBackup(b);
   fs.writeFileSync(path.join(b.backupDir, 'seas', 'global', 'mind_graph.json'), 'tampered');
   assert.throws(() => verifyBackup({ backupDir: b.backupDir }), code('E_BACKUP_CORRUPT'));
+  const b2 = createBackup({ sourceRoot: src, backupRoot: backups });
+  fs.writeFileSync(path.join(b2.backupDir, 'unregistered.txt'), 'extra');
+  assert.throws(() => verifyBackup({ backupDir: b2.backupDir }), code('E_BACKUP_CORRUPT'));
   const outside = tmp('outside'); const link = tmp('link'); fs.symlinkSync(outside, path.join(link, 'escape'));
   assert.throws(() => createBackup({ sourceRoot: link, backupRoot: backups }), code('E_UPGRADE_UNSAFE'));
 });

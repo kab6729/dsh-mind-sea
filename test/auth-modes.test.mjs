@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { createRuntimeMode, resolveRuntimeMode, resolveDataPath, getRuntimeMode, MODES } from '../lib/runtime-mode.js';
+import { AUTH_LEVELS } from '../lib/auth-context.js';
 import { createAuthContext, createAuthorizer } from '../lib/auth-context.js';
 import { createAuthGate } from '../lib/auth-gate.js';
 import { configureMindDataRoot, saveConfig, loadGraph, saveGraph, recall, renderInjection, stats } from '../lib/mind.js';
@@ -147,6 +148,12 @@ test('Authorizer enforces identity, operation, resource, restricted and replay r
   assert.equal(badVersion.decide(owner, { operation: 'memory.read', sea: 'xiyue' }).code, 'E_PERMISSIONS_VERSION');
   const badSource = createAuthContext({ modeContext, claims: { characterId: 'xiyue', entryId: 'dsh-main', actorId: 'owner' }, caller: 'tool', authSource: 'production-host', permissionsVersion: '1' });
   assert.equal(authorizer.decide(badSource, { operation: 'memory.read', sea: 'xiyue' }).code, 'E_UNAUTHORIZED');
+  auth.characters.xiyue.entries['dsh-main'].actors.owner.push('memory.consolidate');
+  const local = createAuthContext({ modeContext, claims: { characterId: 'xiyue', entryId: 'dsh-main', actorId: 'owner' }, caller: 'background', authSource: 'background-authority' });
+  assert.equal(local.authLevel, 'plugin-local'); assert.equal(AUTH_LEVELS.includes(local.authLevel), true);
+  assert.equal(authorizer.decide(local, { operation: 'memory.consolidate', sea: 'xiyue' }).allow, true);
+  assert.equal(authorizer.decide(local, { operation: 'memory.write', sea: 'xiyue' }).code, 'E_FORBIDDEN');
+  assert.equal(authorizer.decide(local, { operation: 'memory.admin', sea: 'xiyue' }).code, 'E_FORBIDDEN');
 });
 
 test('mode-specific auth gates reject other modes, keys and issuers', () => {

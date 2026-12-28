@@ -42,10 +42,10 @@ test('HTTP routes fail closed without Principal; valid entry-level token passes;
     } } },
   }), { mode: 0o600 });
   const old = process.env.DSH_HOME; const oldMode = process.env.DSH_MIND_MODE; process.env.DSH_HOME = home; process.env.DSH_MIND_MODE = 'test';
-  fs.mkdirSync(path.join(modeContext.dataRoot, 'roles'), { recursive: true });
-  fs.writeFileSync(path.join(modeContext.dataRoot, 'roles', '小鲸鱼.md'), '# 角色卡\n\n测试角色卡\n');
-  fs.mkdirSync(path.join(modeContext.dataRoot, 'profiles', 'web'), { recursive: true });
-  fs.writeFileSync(path.join(modeContext.dataRoot, 'profiles', 'web', 'cordis.patch.yml'), '- id: dsh-qq-bot\n    reply:\n      stylePrompt: |-\n        old\n');
+  fs.mkdirSync(path.join(home, 'roles'), { recursive: true });
+  fs.writeFileSync(path.join(home, 'roles', '小鲸鱼.md'), '# 角色卡\n\n测试角色卡\n');
+  fs.mkdirSync(path.join(home, 'profiles', 'web'), { recursive: true });
+  fs.writeFileSync(path.join(home, 'profiles', 'web', 'cordis.patch.yml'), '- id: dsh-qq-bot\n    reply:\n      stylePrompt: |-\n        old\n');
   try {
     const { apply } = await import('../lib/index.js');
     const routes = new Map(); const tools = new Map();
