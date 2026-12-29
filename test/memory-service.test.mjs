@@ -108,6 +108,9 @@ test('diary, chatlog and import enforce real entry ownership and quarantine', ()
   const { modeContext, ctx, admin, svc } = setup(); const sea = 'global';
   const wrote = svc.diaryWrite(ctx, { sea, mood: '安静', content: 'owner diary entry' });
   assert.equal(wrote.ok, true);
+  const diaryRows = fs.readFileSync(path.join(modeContext.dataRoot, 'seas', 'global', 'diary', 'riji.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  const persisted = diaryRows.find((r) => r.内容 === 'owner diary entry');
+  assert.equal(persisted.characterId, 'xiyue'); assert.equal(persisted.entryId, 'dsh-main'); assert.equal(persisted.privacyScope, 'entry');
   assert.match(svc.diaryRead(ctx, { sea, limit: 20 }).map((r) => r.内容).join(' '), /owner diary entry/);
   assert.equal(svc.diaryRead(admin, { sea, limit: 20 }).some((r) => r.内容 === 'owner diary entry'), false);
   const chatDir = path.join(modeContext.baseHome, 'mind', 'seas', 'global', 'chat', 's1'); fs.mkdirSync(chatDir, { recursive: true, mode: 0o700 });
