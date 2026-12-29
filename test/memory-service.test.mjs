@@ -21,7 +21,7 @@ function setup() {
   const ctx = createAuthContext({ modeContext, claims: { characterId: 'xiyue', entryId: 'dsh-main', actorId: 'owner' }, caller: 'tool', authSource: 'test-signer' });
   const other = createAuthContext({ modeContext, claims: { characterId: 'xiyue', entryId: 'other', actorId: 'owner2' }, caller: 'tool', authSource: 'test-signer' });
   const admin = createAuthContext({ modeContext, claims: { characterId: 'xiyue', entryId: 'admin', actorId: 'admin' }, caller: 'tool', authSource: 'test-signer' });
-  shared = { modeContext, authorizer, ctx, other, admin, svc: new MemoryService({ authorizer }) };
+  shared = { modeContext, authorizer, ctx, other, admin, svc: new MemoryService({ authorizer, hostHome: modeContext.baseHome }) };
   return shared;
 }
 const code = (c) => (e) => e.code === c;
@@ -102,4 +102,23 @@ test('MemoryService enforces record ownership, quarantine, relations and consoli
   const g2 = JSON.parse(fs.readFileSync(graphFile, 'utf8'));
   assert.equal(g2.nodes.find((n) => n.id === foreign.id).status, 'active');
   assert.equal(g2.nodes.find((n) => n.id === ownDup.id).status, 'archived');
+});
+
+test('diary, chatlog and import enforce real entry ownership and quarantine', () => {
+  const { modeContext, ctx, admin, svc } = setup(); const sea = 'global';
+  const wrote = svc.diaryWrite(ctx, { sea, mood: '安静', content: 'owner diary entry' });
+  assert.equal(wrote.ok, true);
+  assert.match(svc.diaryRead(ctx, { sea, limit: 20 }).map((r) => r.内容).join(' '), /owner diary entry/);
+  assert.equal(svc.diaryRead(admin, { sea, limit: 20 }).some((r) => r.内容 === 'owner diary entry'), false);
+  const chatDir = path.join(modeContext.baseHome, 'mind', 'seas', 'global', 'chat', 's1'); fs.mkdirSync(chatDir, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(path.join(chatDir, '2025-01-01.jsonl'), JSON.stringify({ 时间: '2025-01-01 10:00', 侧: 'u', 序号: 1, 内容: 'authorized chat line' }) + '\n');
+  const chatRef = svc.findRaw(admin, { sea, query: '' }); assert.equal(chatRef.items.length, 0);
+  svc.registerChatSession(admin, { sea, sessionId: 's1', characterId: 'xiyue', entryId: 'admin' });
+  const adminChat = svc.findRaw(admin, { sea, query: 'authorized' }); assert.equal(adminChat.items.length, 1);
+  const ownerChat = svc.findRaw(ctx, { sea, query: 'authorized' }); assert.equal(ownerChat.items.length, 0);
+  assert.throws(() => svc.readRaw(ctx, { sea, ref: adminChat.items[0].ref }), (e) => e.code === 'E_FORBIDDEN');
+  const exported = svc.exportData(admin, { sea });
+  const foreign = { id: 'import-foreign', characterId: 'xiyue', entryId: 'dsh-main', privacyScope: 'entry', content: 'foreign import', importance: 'normal' };
+  const dry = svc.importData(admin, { sea, data: { records: [...exported.records, foreign], relations: [] }, dryRun: true });
+  assert.equal(dry.accepted.includes('import-foreign'), false);
 });
