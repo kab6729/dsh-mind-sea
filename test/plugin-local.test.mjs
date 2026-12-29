@@ -19,6 +19,10 @@ test('current host without D-SH host mode uses restricted Plugin-Local tools and
     assert.match(recalled, /plugin local fact/);
     await assert.rejects(() => tools.get('mind_remember').execute({ text: 'forbidden core', level: 'core' }, {}), e => e.code === 'E_FORBIDDEN');
     assert.equal(fs.existsSync(path.join(home, 'mind', 'seas', 'global', 'mind_graph.json')), true);
+    const stateRoute = routes.get('/dsh-mind-sea/state'); assert.ok(stateRoute);
+    let body = ''; const res = { statusCode: 0, setHeader() {}, end(s) { body = s; } };
+    await stateRoute.handler({ method: 'GET', url: '/dsh-mind-sea/state?sea=global', headers: {} }, res);
+    assert.equal(res.statusCode, 200); assert.equal(JSON.parse(body).ok, true);
   } finally {
     if (oldHome === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = oldHome;
     if (oldMode === undefined) delete process.env.DSH_MIND_MODE; else process.env.DSH_MIND_MODE = oldMode;
