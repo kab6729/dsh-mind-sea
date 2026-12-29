@@ -1,6 +1,6 @@
 {
   "name": "dsh-mind-sea",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "DSH Mind Sea M1：统一 Memory 底座、旧工具/数据兼容、AuthContext/Authorizer、模式隔离、备份迁移回滚。",
   "type": "module",
   "main": "lib/index.js",

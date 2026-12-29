@@ -23,6 +23,15 @@ test('current host without D-SH host mode uses restricted Plugin-Local tools and
     let body = ''; const res = { statusCode: 0, setHeader() {}, end(s) { body = s; } };
     await stateRoute.handler({ method: 'GET', url: '/dsh-mind-sea/state?sea=global', headers: {} }, res);
     assert.equal(res.statusCode, 200); assert.equal(JSON.parse(body).ok, true);
+    const consolidateRoute = routes.get('/dsh-mind-sea/consolidate'); assert.ok(consolidateRoute);
+    let conOut = ''; const conRes = { statusCode: 0, setHeader() {}, end(s) { conOut = s; } };
+    const conReq = { method: 'POST', url: '/dsh-mind-sea/consolidate?sea=global', headers: {}, on(ev, cb) { if (ev === 'data') cb(Buffer.from('{}')); else if (ev === 'end') cb(); } };
+    await consolidateRoute.handler(conReq, conRes);
+    const consolidated = JSON.parse(conOut); assert.equal(conRes.statusCode, 200); assert.equal(consolidated.ok, true);
+    const today = new Date(); const date = today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0') + '-' + String(today.getDate()).padStart(2, '0');
+    body = ''; const res2 = { statusCode: 0, setHeader() {}, end(s) { body = s; } };
+    await stateRoute.handler({ method: 'GET', url: '/dsh-mind-sea/state?sea=global', headers: {} }, res2);
+    assert.equal(JSON.parse(body).runState.lastConsolidateDate, date);
   } finally {
     if (oldHome === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = oldHome;
     if (oldMode === undefined) delete process.env.DSH_MIND_MODE; else process.env.DSH_MIND_MODE = oldMode;
