@@ -47,7 +47,12 @@ test('MemoryService uses the single legacy graph with ownership, revisions, reca
   const vec = vectorSearch([{ id: 'r', content: 'alpha beta memory' }], 'alpha beta', provider, 1);
   assert.equal(vec.items.length, 1); assert.equal(vec.degraded, false);
   const { admin } = setup();
-  assert.equal(svc.exportData(admin, { sea }).records.some((r) => r.id === rec.id), true);
+  const summary = svc.summarize(ctx, { sea, ids: [rec.id] });
+  assert.deepEqual(summary.sourceRecordIds, [rec.id]); assert.equal(summary.importance, 'normal');
+  const exported = svc.exportData(admin, { sea });
+  assert.equal(exported.records.some((r) => r.id === rec.id), true);
+  const dry = svc.importData(admin, { sea, data: exported, dryRun: true });
+  assert.equal(dry.accepted.length, 0);
 });
 
 test('MemoryService consolidate defaults to dry-run and apply archives without deleting originals', () => {
@@ -56,7 +61,7 @@ test('MemoryService consolidate defaults to dry-run and apply archives without d
   const b = svc.remember(ctx, { sea, text: 'duplicate fact same words', level: 'normal', tags: [] });
   assert.notEqual(a.id, b.id);
   const dry = svc.consolidate(ctx, { sea, apply: false });
-  assert.equal(dry.dryRun, true); assert.equal(dry.groups.length, 1);
+  assert.equal(dry.dryRun, true); assert.equal(dry.groups.some((g) => g.duplicates.includes(b.id)), true);
   const before = JSON.parse(fs.readFileSync(path.join(modeContext.dataRoot, 'seas', sea, 'mind_graph.json'), 'utf8')).nodes.length;
   const applied = svc.consolidate(ctx, { sea, apply: true });
   const graph = JSON.parse(fs.readFileSync(path.join(modeContext.dataRoot, 'seas', sea, 'mind_graph.json'), 'utf8'));
