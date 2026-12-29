@@ -1,7 +1,7 @@
 {
   "name": "dsh-mind-sea",
-  "version": "1.2.1",
-  "description": "DSH Mind Sea M1：统一 Memory 底座、旧工具/数据兼容、AuthContext/Authorizer、模式隔离、备份迁移回滚。",
+  "version": "1.3.0",
+  "description": "DSH Mind Sea：M1 记忆底座 + 内部管理 AdminBroker + M2 七大心智模块基础集成。",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
@@ -18,7 +18,15 @@
     "./upgrade": "./lib/upgrade.js",
     "./chatlog": "./lib/chatlog.js",
     "./memory-service": "./lib/memory-service.js",
-    "./embedding": "./lib/embedding.js"
+    "./embedding": "./lib/embedding.js",
+    "./m2/core": "./lib/m2/core.js",
+    "./m2/persona": "./lib/m2/persona-service.js",
+    "./m2/emotion": "./lib/m2/emotion-service.js",
+    "./m2/relationship": "./lib/m2/relationship-service.js",
+    "./m2/reasoning": "./lib/m2/reasoning-service.js",
+    "./m2/behavior": "./lib/m2/behavior-service.js",
+    "./m2/expression": "./lib/m2/expression-service.js",
+    "./admin/broker": "./lib/admin/broker.js"
   },
   "files": [
     "lib",

@@ -148,3 +148,12 @@ $DSH_HOME/mind/
 ## License
 
 MIT
+
+
+## M2 内部状态（1.3.0）
+
+- `lib/m2/core.js`：EventBus + 七模块协调（Persona/Emotion/Relationship/Reasoning/Behavior/Expression）。
+- `lib/m2/persona-service.js`、`emotion-service.js`、`relationship-service.js`、`reasoning-service.js`、`behavior-service.js`、`expression-service.js`：持久化状态与权限边界。
+- `lib/m2/half-breakthrough.js`：拒绝类型与提示层优先级仲裁；不绕过权限。
+- `lib/admin/broker.js`：AdminBroker 管理请求、一次性确认、重新授权与审计。
+- 新工具：`mind_inner_state`（只读），`mind_core_event`（事件驱动内部状态）；均受 AuthContext/Authorizer 约束。
