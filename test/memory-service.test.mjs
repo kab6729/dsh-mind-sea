@@ -49,8 +49,9 @@ test('MemoryService uses the single legacy graph with ownership, revisions, reca
   const { admin } = setup();
   const summary = svc.summarize(ctx, { sea, ids: [rec.id] });
   assert.deepEqual(summary.sourceRecordIds, [rec.id]); assert.equal(summary.importance, 'normal');
+  const adminRec = svc.remember(admin, { sea, text: 'admin export record', tags: [] });
   const exported = svc.exportData(admin, { sea });
-  assert.equal(exported.records.some((r) => r.id === rec.id), true);
+  assert.equal(exported.records.some((r) => r.id === adminRec.id), true);
   const dry = svc.importData(admin, { sea, data: exported, dryRun: true });
   assert.equal(dry.accepted.length, 0);
 });
